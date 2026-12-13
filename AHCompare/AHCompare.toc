@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: AHCompare
+## Version: 1.0
+## Notes: Records full auction house scans separately for the faction and neutral (goblin) auction houses.
+## SavedVariables: AHCOMPARE_DB
+## OptionalDeps: Auctionator
+
+AHCompare.lua
