@@ -15,8 +15,10 @@ Usage:
 import argparse
 import csv
 import glob
+import json
 import os
 import sys
+import webbrowser
 from datetime import datetime
 
 DEFAULT_WOW = ("/home/tritoch/Faugus/battlenet/drive_c/Program Files (x86)/"
@@ -371,6 +373,9 @@ def main():
                     help="buy at most this share of the destination's quantity (default 0.25)")
     ap.add_argument("--top", type=int, default=25, help="rows to show per direction (default 25)")
     ap.add_argument("--csv", default="ahcompare_report.csv", help="CSV output path (default ahcompare_report.csv)")
+    ap.add_argument("--html", default="ahcompare_report.html",
+                    help="interactive report output path (default ahcompare_report.html)")
+    ap.add_argument("--no-open", action="store_true", help="don't open the HTML report in a browser")
     args = ap.parse_args()
 
     path = args.file or find_saved_file(args.wow_dir)
@@ -480,6 +485,66 @@ def main():
             w.writerows(rows)
         print(f"\nAll {len(rows)} items seen on both auction houses written to {os.path.abspath(args.csv)}")
     print("Prices in the CSV are in copper per unit.")
+
+    write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor)
+
+
+def ladder_for_export(side):
+    """Price ladder trimmed to the cheaper part, which is all the report uses."""
+    out, seen = [], 0
+    limit = side.buyout_qty * 0.6
+    for price, q in side.ladder:
+        out.append([price, q])
+        seen += q
+        if (seen >= limit and len(out) >= 20) or len(out) >= 400:
+            break
+    return out
+
+
+def write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor):
+    template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_template.html")
+    try:
+        with open(template_path, encoding="utf-8") as f:
+            template = f.read()
+    except OSError:
+        print(f"report_template.html not found next to the script; skipping the HTML report.")
+        return
+
+    def side(s):
+        return {"n": s.listings, "q": s.qty, "bq": s.buyout_qty, "s": s.summary,
+                "med": s.quantile(0.5), "l": ladder_for_export(s)}
+
+    items = []
+    for item_id in sorted(set(fitems) & set(nitems)):
+        f, n = fitems[item_id], nitems[item_id]
+        if not f.ladder or not n.ladder:
+            continue
+        items.append({"id": item_id, "name": names.get(item_id, f"item {item_id}"),
+                      "v": vendor.get(item_id), "f": side(f), "n": side(n)})
+
+    def scan_info(s):
+        return {"time": s.get("time", 0), "zone": s.get("zone", "?"), "kind": s.get("kind", "full")}
+
+    payload = {
+        "faction": faction,
+        "scans": {"faction": scan_info(fscan), "neutral": scan_info(nscan)},
+        "defaults": {
+            "minListings": args.min_listings, "minQty": args.min_qty,
+            "cutFaction": args.cut_faction, "cutNeutral": args.cut_neutral,
+            "depFaction": args.deposit_faction, "depNeutral": args.deposit_neutral,
+            "sellThrough": args.sell_through, "sellQuantile": args.sell_quantile,
+            "undercut": args.undercut, "minMargin": args.min_margin, "maxShare": args.max_share,
+        },
+        "items": items,
+    }
+    data = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
+    html = template.replace("/*__DATA__*/null", data)
+    with open(args.html, "w", encoding="utf-8") as f:
+        f.write(html)
+    out = os.path.abspath(args.html)
+    print(f"Interactive report: {out}")
+    if not args.no_open:
+        webbrowser.open("file://" + out)
 
 
 if __name__ == "__main__":

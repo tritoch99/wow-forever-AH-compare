@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AH Compare: faction vs neutral</title>
+<style>
+  :root {
+    --bg: #15130f; --panel: #1f1c16; --panel2: #29251d; --line: #3a3428;
+    --text: #e8e1d0; --muted: #a39a85; --gold: #e6b84a; --silver: #c9ccd1; --copper: #c8814a;
+    --good: #6fcf6a; --bad: #e0685e; --warn: #f0b042; --accent: #e6b84a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 16px 24px 8px; }
+  h1 { margin: 0 0 4px; font-size: 20px; color: var(--accent); }
+  h2 { font-size: 15px; margin: 0 0 10px; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; }
+  .sub .warn { color: var(--warn); }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 8px 24px 32px; align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  main > section, main > aside { min-width: 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  aside .panel + .panel { margin-top: 12px; }
+  section .panel + .panel { margin-top: 16px; }
+  label.field { display: block; margin-bottom: 10px; }
+  label.field > span { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+  input[type=number], input[type=text], textarea {
+    width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 5px; padding: 6px 8px; font: inherit; }
+  input:focus, textarea:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  textarea { min-height: 70px; resize: vertical; }
+  .check { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; cursor: pointer; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px;
+    padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 7px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child, th.l, td.l { text-align: left; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--text); }
+  th.sorted { color: var(--accent); }
+  tbody tr:hover { background: var(--panel2); }
+  .tablewrap { max-height: 70vh; overflow: auto; }
+  .g { color: var(--gold); } .s { color: var(--silver); } .c { color: var(--copper); }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+  .flag { color: var(--warn); cursor: help; }
+  .dir { font-size: 12px; color: var(--muted); }
+  .x { padding: 1px 7px; font-size: 12px; color: var(--muted); }
+  .x:hover { color: var(--bad); border-color: var(--bad); }
+  .totals { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 10px; }
+  .totals div > span { display: block; color: var(--muted); font-size: 12px; }
+  .totals div b { font-size: 16px; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 2px 4px 2px 10px; font-size: 12px; }
+  .chip button { border: none; background: none; padding: 0 4px; color: var(--muted); }
+  .chip button:hover { color: var(--good); }
+  .empty { color: var(--muted); padding: 12px 0; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Auction house comparison</h1>
+  <div class="sub" id="scaninfo"></div>
+</header>
+<main>
+  <aside>
+    <div class="panel">
+      <h2>Budget</h2>
+      <label class="field"><span>Gold to invest</span><input type="number" id="budget" min="0" step="0.5"></label>
+      <div class="row2">
+        <label class="field"><span>Max different items</span><input type="number" id="maxItems" min="1" step="1"></label>
+        <label class="field"><span>Min profit per item (silver)</span><input type="number" id="minItemProfit" min="0" step="1"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="planSkipFlagged"> Leave ⚠ items out of the plan</label>
+    </div>
+
+    <div class="panel">
+      <h2>Filters</h2>
+      <label class="check"><input type="checkbox" id="dirToN"> <span id="lblToN"></span></label>
+      <label class="check"><input type="checkbox" id="dirToF"> <span id="lblToF"></span></label>
+      <label class="field"><span id="lblMinVol">Min listings on both sides</span><input type="number" id="minVol" min="0" step="10"></label>
+      <label class="field"><span>Search item name</span><input type="text" id="search" placeholder="e.g. lotus"></label>
+      <label class="field"><span>Exclude names containing (one per line)</span><textarea id="excludeText"></textarea></label>
+      <label class="check"><input type="checkbox" id="hideFlagged"> Hide ⚠ items from the table</label>
+      <div id="excludedIds"></div>
+    </div>
+
+    <div class="panel">
+      <details>
+        <summary>Fees and assumptions</summary>
+        <div class="row2">
+          <label class="field"><span>Faction cut</span><input type="number" id="cutFaction" step="0.01" min="0" max="1"></label>
+          <label class="field"><span>Neutral cut</span><input type="number" id="cutNeutral" step="0.01" min="0" max="1"></label>
+          <label class="field"><span>Faction deposit ×vendor</span><input type="number" id="depFaction" step="0.05" min="0"></label>
+          <label class="field"><span>Neutral deposit ×vendor</span><input type="number" id="depNeutral" step="0.05" min="0"></label>
+          <label class="field"><span>Sell-through</span><input type="number" id="sellThrough" step="0.05" min="0" max="1"></label>
+          <label class="field"><span>Min margin</span><input type="number" id="minMargin" step="0.05" min="0"></label>
+          <label class="field"><span>Sell price quantile</span><input type="number" id="sellQuantile" step="0.01" min="0" max="1"></label>
+          <label class="field"><span>Max share of market</span><input type="number" id="maxShare" step="0.05" min="0" max="1"></label>
+          <label class="field"><span>Undercut (copper)</span><input type="number" id="undercut" step="1" min="0"></label>
+        </div>
+        <p class="hint">Deposit is refunded when an item sells; the unsold share is lost. Calibrate the deposit by posting an item and dividing the deposit shown by its vendor price.</p>
+        <button id="resetBtn" type="button">Reset all settings</button>
+      </details>
+    </div>
+  </aside>
+
+  <section>
+    <div class="panel">
+      <h2 id="planTitle">Shopping list</h2>
+      <div class="totals" id="planTotals"></div>
+      <div class="tablewrap" style="max-height:none; overflow-x:auto">
+        <table id="planTable">
+          <thead><tr>
+            <th>Item</th><th class="l">Route</th><th>Buy</th><th>Pay at most</th><th>Avg price</th>
+            <th>Spend</th><th>Deposits</th><th>Sell at</th><th>Est. profit</th><th>Return</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="hint">The plan spends your gold on the best return per gold first, stopping at the price where the margin falls below your minimum. Deposits are paid when you post and refunded when items sell, so you need them up front. Check prices in game before buying: they move.</p>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar">
+        <h2 style="margin:0">All opportunities</h2>
+        <span class="hint" id="tableCount"></span>
+      </div>
+      <div class="tablewrap">
+        <table id="mainTable">
+          <thead><tr></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script id="data" type="application/json">/*__DATA__*/null</script>
+<script>
+(function () {
+  "use strict";
+  const D = JSON.parse(document.getElementById("data").textContent);
+  const FACTION = D.faction;
+  const STORE_KEY = "ahcompare-settings-v1";
+
+  const BASE = Object.assign({
+    budget: 10, maxItems: 8, minItemProfit: 20, planSkipFlagged: true,
+    dirToN: true, dirToF: true, minVol: null, search: "",
+    excludeText: "Waylaid Crate\nWrit", hideFlagged: false, excludedIds: [],
+    sortKey: "profit", sortDir: -1,
+  }, D.defaults);
+  const summaryMode = D.items.some(it => it.f.s || it.n.s);
+  if (BASE.minVol === null) BASE.minVol = summaryMode ? D.defaults.minQty : D.defaults.minListings;
+
+  let S = Object.assign({}, BASE, JSON.parse(localStorage.getItem(STORE_KEY) || "{}"));
+  const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(S));
+
+  // ---------- formatting ----------
+  function money(c) {
+    c = Math.round(c);
+    const neg = c < 0; c = Math.abs(c);
+    const g = Math.floor(c / 10000), s = Math.floor((c % 10000) / 100), cu = c % 100;
+    let out = "";
+    if (g) out += `<span class="g">${g}g</span> `;
+    if (g || s) out += `<span class="s">${g ? String(s).padStart(2, "0") : s}s</span> `;
+    out += `<span class="c">${(g || s) ? String(cu).padStart(2, "0") : cu}c</span>`;
+    return (neg ? "-" : "") + out;
+  }
+  const pct = x => (x * 100).toFixed(0) + "%";
+  const esc = s => String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+  const fmtTime = t => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+  // ---------- header ----------
+  (function () {
+    const f = D.scans.faction, n = D.scans.neutral;
+    const gapH = Math.abs(f.time - n.time) / 3600;
+    let html = `${esc(FACTION)} scan: ${fmtTime(f.time)} (${esc(f.zone)}, ${f.kind}) · ` +
+               `Neutral scan: ${fmtTime(n.time)} (${esc(n.zone)}, ${n.kind}) · ${D.items.length} items on both`;
+    if (gapH > 6) html += ` · <span class="warn">scans are ${gapH.toFixed(1)} h apart</span>`;
+    const ageH = (Date.now() / 1000 - Math.min(f.time, n.time)) / 3600;
+    if (ageH > 12) html += ` · <span class="warn">oldest scan is ${ageH < 48 ? ageH.toFixed(0) + " h" : (ageH / 24).toFixed(1) + " days"} old</span>`;
+    if (summaryMode) html += ` · <span class="warn">summary scan data: units and profit are upper bounds</span>`;
+    document.getElementById("scaninfo").innerHTML = html;
+    document.getElementById("lblToN").textContent = `Buy at ${FACTION}, sell at Neutral`;
+    document.getElementById("lblToF").textContent = `Buy at Neutral, sell at ${FACTION}`;
+    document.getElementById("lblMinVol").textContent = summaryMode ? "Min quantity on both sides" : "Min listings on both sides";
+  })();
+
+  // ---------- math ----------
+  function quantile(side, frac) {
+    const target = Math.max(1, frac * side.bq);
+    let seen = 0;
+    for (const [p, q] of side.l) { seen += q; if (seen >= target) return p; }
+    return side.l[side.l.length - 1][0];
+  }
+
+  function evaluate(it, dir) {
+    const toN = dir === "toN";
+    const src = toN ? it.f : it.n, dst = toN ? it.n : it.f;
+    const cut = toN ? S.cutNeutral : S.cutFaction;
+    const depRate = toN ? S.depNeutral : S.depFaction;
+    const floor = (dst.s ? dst.l[0][0] : quantile(dst, S.sellQuantile));
+    const sell = Math.max(1, floor - S.undercut);
+    const depUnit = (it.v || 0) * depRate;
+    const net = sell * (1 - cut) - depUnit * (1 - S.sellThrough);
+    const maxBuy = net / (1 + S.minMargin);
+    const cap = Math.max(Math.floor(dst.bq * S.maxShare), 1);
+    const slices = [];
+    let units = 0, cost = 0;
+    for (const [p, q] of src.l) {
+      if (p > maxBuy || units >= cap) break;
+      const take = Math.min(q, cap - units);
+      slices.push([p, take]);
+      units += take; cost += take * p;
+    }
+    if (!units) return null;
+    const srcMin = src.l[0][0], srcMed = src.med || srcMin;
+    const flags = [];
+    if (srcMin < 0.25 * srcMed) flags.push("cheapest listing is under a quarter of the typical price");
+    if (sell > 3 * srcMed) flags.push("sell price is over 3× the typical buy-side price");
+    if (!it.v && depRate > 0) flags.push("vendor price unknown, deposit not counted");
+    const profit = units * net - cost;
+    return {
+      it, dir, src, dst, sell, net, maxBuy, slices, units, cost, depUnit,
+      avgBuy: cost / units, profit, roi: profit / cost, capital: cost + units * depUnit,
+      perUnit: net - cost / units, flags,
+      srcVol: summaryMode ? src.q : src.n, dstVol: summaryMode ? dst.q : dst.n,
+      wide: flags.length > 0 && !(flags.length === 1 && !it.v),
+    };
+  }
+
+  function excludedByText(name) {
+    const lname = name.toLowerCase();
+    return S.excludeText.split(/[\n,]/).map(s => s.trim().toLowerCase()).filter(Boolean)
+      .some(pat => lname.includes(pat));
+  }
+
+  function computeRows() {
+    const rows = [];
+    const ex = new Set(S.excludedIds);
+    const q = S.search.trim().toLowerCase();
+    for (const it of D.items) {
+      if (ex.has(it.id) || excludedByText(it.name)) continue;
+      if (q && !it.name.toLowerCase().includes(q)) continue;
+      const vf = summaryMode ? it.f.q : it.f.n, vn = summaryMode ? it.n.q : it.n.n;
+      if (vf < S.minVol || vn < S.minVol) continue;
+      for (const dir of ["toN", "toF"]) {
+        if ((dir === "toN" && !S.dirToN) || (dir === "toF" && !S.dirToF)) continue;
+        const r = evaluate(it, dir);
+        if (r) rows.push(r);
+      }
+    }
+    return rows;
+  }
+
+  // ---------- budget plan ----------
+  function plan(rows) {
+    const budget = Math.max(0, S.budget) * 10000;
+    let candidates = rows.filter(r => !(S.planSkipFlagged && r.wide));
+    let result = [];
+    for (let iter = 0; iter < 20; iter++) {
+      const slices = [];
+      for (const r of candidates) {
+        for (const [p, q] of r.slices) {
+          const capUnit = p + r.depUnit;
+          slices.push({ r, p, q, per: r.net - p, capUnit, ret: (r.net - p) / capUnit });
+        }
+      }
+      slices.sort((a, b) => b.ret - a.ret);
+      let left = budget;
+      const by = new Map();
+      for (const sl of slices) {
+        if (left < sl.capUnit) continue;
+        const take = Math.min(sl.q, Math.floor(left / sl.capUnit));
+        if (!take) continue;
+        left -= take * sl.capUnit;
+        let e = by.get(sl.r);
+        if (!e) { e = { r: sl.r, units: 0, spend: 0, dep: 0, profit: 0, maxP: 0 }; by.set(sl.r, e); }
+        e.units += take; e.spend += take * sl.p; e.dep += take * sl.r.depUnit;
+        e.profit += take * sl.per; e.maxP = Math.max(e.maxP, sl.p);
+      }
+      result = [...by.values()].sort((a, b) => b.profit - a.profit);
+      // Drop items not worth the trip, and keep the list short; then re-spend the freed gold.
+      let drop = result.filter(e => e.profit < S.minItemProfit * 100);
+      if (!drop.length && result.length > S.maxItems) drop = result.slice(S.maxItems);
+      if (!drop.length) break;
+      const dropSet = new Set(drop.map(e => e.r));
+      candidates = candidates.filter(r => !dropSet.has(r));
+      result = result.filter(e => !dropSet.has(e.r));
+    }
+    return result;
+  }
+
+  // ---------- rendering ----------
+  const routeLabel = dir => dir === "toN" ? `${FACTION} → Neutral` : `Neutral → ${FACTION}`;
+  const flagCell = r => r.flags.length
+    ? `<span class="flag" title="${esc(r.flags.join("; "))}">⚠</span>` : "";
+
+  function renderPlan(rows) {
+    const p = plan(rows);
+    const tb = document.querySelector("#planTable tbody");
+    document.getElementById("planTitle").textContent = `Shopping list for ${S.budget}g`;
+    if (!p.length) {
+      tb.innerHTML = `<tr><td colspan="10" class="empty">Nothing fits this budget and these settings. Try a bigger budget, a lower minimum profit per item, or fewer exclusions.</td></tr>`;
+      document.getElementById("planTotals").innerHTML = "";
+      return;
+    }
+    let spend = 0, dep = 0, profit = 0;
+    tb.innerHTML = p.map(e => {
+      spend += e.spend; dep += e.dep; profit += e.profit;
+      const r = e.r;
+      return `<tr><td>${esc(r.it.name)} ${flagCell(r)}</td><td class="l dir">${routeLabel(r.dir)}</td>
+        <td>${e.units}</td><td>${money(e.maxP)}</td><td>${money(e.spend / e.units)}</td>
+        <td>${money(e.spend)}</td><td>${money(e.dep)}</td><td>${money(r.sell)}</td>
+        <td class="pos">${money(e.profit)}</td><td>${pct(e.profit / (e.spend + e.dep))}</td></tr>`;
+    }).join("");
+    const budget = S.budget * 10000;
+    document.getElementById("planTotals").innerHTML = `
+      <div><span>Spend on items</span><b>${money(spend)}</b></div>
+      <div><span>Deposits (refunded on sale)</span><b>${money(dep)}</b></div>
+      <div><span>Gold left over</span><b>${money(budget - spend - dep)}</b></div>
+      <div><span>Expected profit</span><b class="pos">${money(profit)}</b></div>
+      <div><span>Return on gold used</span><b>${spend + dep ? pct(profit / (spend + dep)) : "–"}</b></div>`;
+  }
+
+  const COLUMNS = [
+    { key: "name", label: "Item", get: r => r.it.name, html: r => `${esc(r.it.name)} ${flagCell(r)}`, cls: "l" },
+    { key: "dir", label: "Route", get: r => r.dir, html: r => `<span class="dir">${routeLabel(r.dir)}</span>`, cls: "l" },
+    { key: "srcVol", label: summaryMode ? "Buy qty" : "Buy listings", get: r => r.srcVol, html: r => r.srcVol },
+    { key: "dstVol", label: summaryMode ? "Sell qty" : "Sell listings", get: r => r.dstVol, html: r => r.dstVol },
+    { key: "avgBuy", label: "Buy avg", get: r => r.avgBuy, html: r => money(r.avgBuy) },
+    { key: "maxBuy", label: "Pay at most", get: r => r.maxBuy, html: r => money(r.maxBuy) },
+    { key: "sell", label: "Sell at", get: r => r.sell, html: r => money(r.sell) },
+    { key: "perUnit", label: "Profit/unit", get: r => r.perUnit, html: r => money(r.perUnit) },
+    { key: "units", label: "Units", get: r => r.units, html: r => r.units },
+    { key: "capital", label: "Gold needed", get: r => r.capital, html: r => money(r.capital) },
+    { key: "profit", label: "Profit", get: r => r.profit, html: r => `<span class="pos">${money(r.profit)}</span>` },
+    { key: "roi", label: "Return", get: r => r.roi, html: r => pct(r.roi) },
+  ];
+
+  function renderHeader() {
+    const tr = document.querySelector("#mainTable thead tr");
+    tr.innerHTML = COLUMNS.map(c => {
+      const sorted = S.sortKey === c.key;
+      const arrow = sorted ? (S.sortDir > 0 ? " ▲" : " ▼") : "";
+      return `<th class="sortable ${c.cls || ""} ${sorted ? "sorted" : ""}" data-key="${c.key}">${c.label}${arrow}</th>`;
+    }).join("") + `<th title="Exclude item">Hide</th>`;
+  }
+
+  function renderTable(rows) {
+    let shown = S.hideFlagged ? rows.filter(r => !r.wide) : rows.slice();
+    const col = COLUMNS.find(c => c.key === S.sortKey) || COLUMNS[10];
+    shown.sort((a, b) => {
+      const x = col.get(a), y = col.get(b);
+      return (typeof x === "string" ? x.localeCompare(y) : x - y) * S.sortDir;
+    });
+    const total = shown.length;
+    shown = shown.slice(0, 500);
+    document.getElementById("tableCount").textContent =
+      `${total} opportunit${total === 1 ? "y" : "ies"}${total > 500 ? " (showing first 500)" : ""} · click a column to sort`;
+    document.querySelector("#mainTable tbody").innerHTML = shown.length ? shown.map(r =>
+      `<tr>${COLUMNS.map(c => `<td class="${c.cls || ""}">${c.html(r)}</td>`).join("")}
+        <td><button class="x" data-exclude="${r.it.id}" title="Exclude ${esc(r.it.name)}">✕</button></td></tr>`
+    ).join("") : `<tr><td colspan="${COLUMNS.length + 1}" class="empty">No items match these settings.</td></tr>`;
+  }
+
+  function renderExcluded() {
+    const box = document.getElementById("excludedIds");
+    if (!S.excludedIds.length) { box.innerHTML = ""; return; }
+    const names = new Map(D.items.map(it => [it.id, it.name]));
+    box.innerHTML = `<p class="hint" style="margin-bottom:6px">Hidden items (click ↺ to restore):</p><div class="chips">` +
+      S.excludedIds.map(id => `<span class="chip">${esc(names.get(id) || "item " + id)}<button data-restore="${id}" title="Restore">↺</button></span>`).join("") +
+      `</div>`;
+  }
+
+  function render() {
+    const rows = computeRows();
+    renderHeader();
+    renderTable(rows);
+    renderPlan(rows);
+    renderExcluded();
+  }
+
+  // ---------- inputs ----------
+  const NUM = ["budget", "maxItems", "minItemProfit", "minVol", "cutFaction", "cutNeutral", "depFaction",
+               "depNeutral", "sellThrough", "minMargin", "sellQuantile", "maxShare", "undercut"];
+  const BOOL = ["planSkipFlagged", "dirToN", "dirToF", "hideFlagged"];
+  const TEXT = ["search", "excludeText"];
+
+  function fillInputs() {
+    for (const k of NUM) document.getElementById(k).value = S[k];
+    for (const k of BOOL) document.getElementById(k).checked = !!S[k];
+    for (const k of TEXT) document.getElementById(k).value = S[k];
+  }
+
+  let timer = null;
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { save(); render(); }, 150); };
+  for (const k of NUM) document.getElementById(k).addEventListener("input", e => {
+    const v = parseFloat(e.target.value);
+    if (!Number.isNaN(v)) { S[k] = v; later(); }
+  });
+  for (const k of BOOL) document.getElementById(k).addEventListener("change", e => { S[k] = e.target.checked; later(); });
+  for (const k of TEXT) document.getElementById(k).addEventListener("input", e => { S[k] = e.target.value; later(); });
+
+  document.querySelector("#mainTable thead").addEventListener("click", e => {
+    const th = e.target.closest("th[data-key]");
+    if (!th) return;
+    const key = th.dataset.key;
+    if (S.sortKey === key) S.sortDir = -S.sortDir;
+    else { S.sortKey = key; S.sortDir = (key === "name" || key === "dir") ? 1 : -1; }
+    save(); render();
+  });
+  document.body.addEventListener("click", e => {
+    const ex = e.target.closest("[data-exclude]");
+    if (ex) { S.excludedIds = [...S.excludedIds, Number(ex.dataset.exclude)]; save(); render(); return; }
+    const re = e.target.closest("[data-restore]");
+    if (re) { S.excludedIds = S.excludedIds.filter(id => id !== Number(re.dataset.restore)); save(); render(); }
+  });
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    S = Object.assign({}, BASE, { excludedIds: [] }); save(); fillInputs(); render();
+  });
+
+  fillInputs();
+  render();
+})();
+</script>
+</body>
+</html>
