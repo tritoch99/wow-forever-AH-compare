@@ -18,11 +18,13 @@ Calc.DEFAULTS = {
   -- fees and assumptions
   cutFaction = 0.05, cutNeutral = 0.15, depFaction = 0.15, depNeutral = 0.75,
   sellThrough = 0.7, sellQuantile = 0.05, undercut = 1, minMargin = 0.10, maxShare = 0.25,
+  -- postage: mailing the goods to a character at the other auction house
+  includeMail = true, mailCost = 30,
 }
 
 -- Settings that change the per-item numbers (the others only filter/sort).
 Calc.EVAL_KEYS = { "cutFaction", "cutNeutral", "depFaction", "depNeutral", "sellThrough",
-  "sellQuantile", "undercut", "minMargin", "maxShare" }
+  "sellQuantile", "undercut", "minMargin", "maxShare", "includeMail", "mailCost" }
 
 Calc.STALE_HOURS = 12  -- warn when the oldest scan is older than this
 Calc.GAP_HOURS = 6     -- warn when the two scans are further apart than this
@@ -121,7 +123,10 @@ local function Evaluate(it, dir, S, summary)
   local floorPrice = dst.s and dst.l[1][1] or Quantile(dst, S.sellQuantile)
   local sell = max(1, floorPrice - S.undercut)
   local depUnit = (it.v or 0) * depRate
-  local net = sell * (1 - cut) - depUnit * (1 - S.sellThrough)
+  -- Postage is per attachment slot, one stack per slot; assume full stacks.
+  -- An unknown stack size counts as 1, the most expensive case.
+  local mailUnit = S.includeMail and (S.mailCost or 0) / (it.st or 1) or 0
+  local net = sell * (1 - cut) - depUnit * (1 - S.sellThrough) - mailUnit
   local maxBuy = net / (1 + S.minMargin)
   local cap = max(floor(dst.bq * S.maxShare), 1)
 
@@ -145,19 +150,25 @@ local function Evaluate(it, dir, S, summary)
   if sell > 3 * srcMed then
     flags[#flags + 1] = "sell price is over 3x the typical buy-side price"
   end
-  local vendorUnknown = not it.v and depRate > 0
-  if vendorUnknown then
+  -- "Soft" flags are about missing item info, not suspicious prices.
+  local soft = 0
+  if not it.v and depRate > 0 then
     flags[#flags + 1] = "vendor price unknown, deposit not counted"
+    soft = soft + 1
+  end
+  if not it.st and S.includeMail then
+    flags[#flags + 1] = "stack size unknown, postage assumes one item per mail slot"
+    soft = soft + 1
   end
 
   local profit = units * net - cost
   return {
     it = it, dir = dir, sell = sell, net = net, maxBuy = maxBuy, slices = slices,
-    units = units, cost = cost, depUnit = depUnit, avgBuy = cost / units,
-    profit = profit, roi = profit / cost, capital = cost + units * depUnit,
+    units = units, cost = cost, depUnit = depUnit, mailUnit = mailUnit, avgBuy = cost / units,
+    profit = profit, roi = profit / cost, capital = cost + units * (depUnit + mailUnit),
     perUnit = net - cost / units, flags = flags,
-    -- "suspicious": any flag other than only the unknown vendor price
-    wide = #flags > (vendorUnknown and 1 or 0),
+    -- "suspicious": any flag about prices, not just missing item info
+    wide = #flags > soft,
     srcVol = summary and src.q or src.n, dstVol = summary and dst.q or dst.n,
   }
 end
@@ -176,6 +187,7 @@ function Calc.NewJob(fscan, nscan, settings)
   job.co = coroutine.create(function()
     local key = tostring(fscan.time) .. ":" .. tostring(nscan.time) .. ":" .. fscan.ah
     local names, vendor = AHCOMPARE_DB.names or {}, AHCOMPARE_DB.vendor or {}
+    local stacks = AHCOMPARE_DB.stack or {}
 
     -- Phase 1 (0-80%): sort price ladders for items on both sides.
     if not cache or cache.key ~= key then
@@ -190,9 +202,9 @@ function Calc.NewJob(fscan, nscan, settings)
         local f = PrepareSide(fscan.items[id], fk)
         local n = PrepareSide(nscan.items[id], nk)
         if #f.l > 0 and #n.l > 0 then
-          local v = vendor[id]
-          if not v and ns.RecordItemInfo and ns.RecordItemInfo(id) then v = vendor[id] end
-          items[#items + 1] = { id = id, name = names[id] or ("item " .. id), v = v, f = f, n = n }
+          if not (vendor[id] and stacks[id]) and ns.RecordItemInfo then ns.RecordItemInfo(id) end
+          items[#items + 1] = { id = id, name = names[id] or ("item " .. id), v = vendor[id], st = stacks[id],
+            f = f, n = n }
         end
         if i % 25 == 0 then coroutine.yield(0.8 * i / #ids) end
       end
@@ -292,7 +304,7 @@ function Calc.Plan(rows, S)
     local slices = {}
     for _, r in ipairs(candidates) do
       for _, sl in ipairs(r.slices) do
-        local capUnit = sl[1] + r.depUnit
+        local capUnit = sl[1] + r.depUnit + r.mailUnit
         slices[#slices + 1] = { r = r, p = sl[1], q = sl[2], per = r.net - sl[1], capUnit = capUnit,
           ret = (r.net - sl[1]) / max(capUnit, 1) }
       end
@@ -308,13 +320,14 @@ function Calc.Plan(rows, S)
           left = left - take * sl.capUnit
           local e = byRow[sl.r]
           if not e then
-            e = { r = sl.r, units = 0, spend = 0, dep = 0, profit = 0, maxP = 0 }
+            e = { r = sl.r, units = 0, spend = 0, dep = 0, mail = 0, profit = 0, maxP = 0 }
             byRow[sl.r] = e
             result[#result + 1] = e
           end
           e.units = e.units + take
           e.spend = e.spend + take * sl.p
           e.dep = e.dep + take * sl.r.depUnit
+          e.mail = e.mail + take * sl.r.mailUnit
           e.profit = e.profit + take * sl.per
           e.maxP = max(e.maxP, sl.p)
         end

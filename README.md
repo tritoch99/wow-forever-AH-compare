@@ -45,7 +45,7 @@ The report window has three tabs:
 - **All opportunities:** click a column header to sort, scroll with the
   mouse wheel, and hover a row for details. The x button hides an item.
 - **Settings:** names to exclude (comma separated, `Waylaid Crate, Writ` by
-  default), fees and assumptions, and hidden items.
+  default), fees and assumptions, postage, and hidden items.
 
 **Shopping list**
 
@@ -98,6 +98,14 @@ Settings you can change (in the addon's Settings tab, or see `--help` for the sc
 | `--sell-through` | 0.7 | Share of listings expected to sell (the deposit is lost on the rest) |
 | `--min-margin` | 0.10 | Minimum return on each unit bought |
 | `--max-share` | 0.25 | Most of the other side's supply to plan on moving |
+| `--mail-cost` / `--no-mail` | 30 | Postage per mail slot in copper, or leave postage out (addon: "Include postage" checkbox) |
+
+Postage is counted per unit as the cost per mail slot divided by the item's
+stack size, assuming full stacks, since each slot holds one stack. It's
+included in profit and in the gold you need up front. It matters most for
+cheap items that stack small. The addon records stack sizes when it scans.
+Until it knows an item's stack size, it assumes one item per slot (the most
+expensive case) and marks the item with a warning.
 
 Things to check yourself before buying:
 

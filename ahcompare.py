@@ -274,20 +274,20 @@ def latest_scans(db):
 
 
 def evaluate(src, dst, cut_dst, deposit_rate_dst, sell_through, vendor_price,
-             undercut, sell_quantile, min_margin, max_share):
+             undercut, sell_quantile, min_margin, max_share, mail_unit=0):
     """Buy cheap units on `src`, relist them on `dst`.
 
     Returns None if there is no profitable volume, else a dict of figures.
     """
     if dst.summary or src.summary:
         return evaluate_summary(src, dst, cut_dst, deposit_rate_dst, sell_through,
-                                vendor_price, undercut, min_margin, max_share)
+                                vendor_price, undercut, min_margin, max_share, mail_unit)
     floor = dst.quantile(sell_quantile)
     if floor is None or src.min() is None:
         return None
     sell_price = max(1, floor - undercut)
     deposit_loss = (vendor_price or 0) * deposit_rate_dst * (1 - sell_through)
-    net_per_unit = sell_price * (1 - cut_dst) - deposit_loss
+    net_per_unit = sell_price * (1 - cut_dst) - deposit_loss - mail_unit
     max_buy_price = net_per_unit / (1 + min_margin)
 
     # Don't plan to flood the destination: cap at a share of its supply
@@ -318,7 +318,7 @@ def evaluate(src, dst, cut_dst, deposit_rate_dst, sell_through, vendor_price,
 
 
 def evaluate_summary(src, dst, cut_dst, deposit_rate_dst, sell_through,
-                     vendor_price, undercut, min_margin, max_share):
+                     vendor_price, undercut, min_margin, max_share, mail_unit=0):
     """Same idea with only lowest prices known: per-unit margin at the floor.
 
     Units are an upper bound: we don't know how many source units sit at the
@@ -328,7 +328,7 @@ def evaluate_summary(src, dst, cut_dst, deposit_rate_dst, sell_through,
         return None
     sell_price = max(1, dst.min() - undercut)
     deposit_loss = (vendor_price or 0) * deposit_rate_dst * (1 - sell_through)
-    net_per_unit = sell_price * (1 - cut_dst) - deposit_loss
+    net_per_unit = sell_price * (1 - cut_dst) - deposit_loss - mail_unit
     max_buy_price = net_per_unit / (1 + min_margin)
     buy = src.min()
     if buy > max_buy_price:
@@ -369,6 +369,9 @@ def main():
     ap.add_argument("--undercut", type=int, default=1, help="copper to undercut the destination price by (default 1)")
     ap.add_argument("--min-margin", type=float, default=0.10,
                     help="only buy units that leave at least this return after costs (default 0.10 = 10%%)")
+    ap.add_argument("--mail-cost", type=float, default=30,
+                    help="postage per mail slot in copper, one stack per slot (default 30)")
+    ap.add_argument("--no-mail", action="store_true", help="don't count postage (you carry the items yourself)")
     ap.add_argument("--max-share", type=float, default=0.25,
                     help="buy at most this share of the destination's quantity (default 0.25)")
     ap.add_argument("--top", type=int, default=25, help="rows to show per direction (default 25)")
@@ -385,6 +388,7 @@ def main():
     db = load_lua_file(path).get("AHCOMPARE_DB", {})
     names = {int(k): v for k, v in db.get("names", {}).items()}
     vendor = load_vendor_prices(args.wow_dir, db)
+    stacks = {int(k): int(v) for k, v in db.get("stack", {}).items()}
     scans = latest_scans(db)
 
     faction_names = [ah for ah in scans if ah != "Neutral"]
@@ -436,8 +440,11 @@ def main():
         else:
             high_volume = f.listings >= args.min_listings and n.listings >= args.min_listings
 
+        # Postage per unit, assuming full stacks; unknown stack size counts as 1.
+        mail_unit = 0 if args.no_mail else args.mail_cost / stacks.get(item_id, 1)
         common = dict(sell_through=args.sell_through, vendor_price=vp, undercut=args.undercut,
-                      sell_quantile=args.sell_quantile, min_margin=args.min_margin, max_share=args.max_share)
+                      sell_quantile=args.sell_quantile, min_margin=args.min_margin, max_share=args.max_share,
+                      mail_unit=mail_unit)
         fn = evaluate(f, n, args.cut_neutral, args.deposit_neutral, **common)
         nf = evaluate(n, f, args.cut_faction, args.deposit_faction, **common)
         row["to_neutral_units"] = fn["units"] if fn else 0
@@ -486,7 +493,7 @@ def main():
         print(f"\nAll {len(rows)} items seen on both auction houses written to {os.path.abspath(args.csv)}")
     print("Prices in the CSV are in copper per unit.")
 
-    write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor)
+    write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor, stacks)
 
 
 def ladder_for_export(side):
@@ -501,7 +508,7 @@ def ladder_for_export(side):
     return out
 
 
-def write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor):
+def write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor, stacks):
     template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_template.html")
     try:
         with open(template_path, encoding="utf-8") as f:
@@ -520,7 +527,7 @@ def write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor):
         if not f.ladder or not n.ladder:
             continue
         items.append({"id": item_id, "name": names.get(item_id, f"item {item_id}"),
-                      "v": vendor.get(item_id), "f": side(f), "n": side(n)})
+                      "v": vendor.get(item_id), "st": stacks.get(item_id), "f": side(f), "n": side(n)})
 
     def scan_info(s):
         return {"time": s.get("time", 0), "zone": s.get("zone", "?"), "kind": s.get("kind", "full")}
@@ -534,6 +541,7 @@ def write_html(args, faction, fscan, nscan, fitems, nitems, names, vendor):
             "depFaction": args.deposit_faction, "depNeutral": args.deposit_neutral,
             "sellThrough": args.sell_through, "sellQuantile": args.sell_quantile,
             "undercut": args.undercut, "minMargin": args.min_margin, "maxShare": args.max_share,
+            "includeMail": not args.no_mail, "mailCost": args.mail_cost,
         },
         "items": items,
     }

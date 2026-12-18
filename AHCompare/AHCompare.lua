@@ -94,14 +94,16 @@ local function EnsureDB()
   AHCOMPARE_DB.scans = AHCOMPARE_DB.scans or {}
   AHCOMPARE_DB.names = AHCOMPARE_DB.names or {}
   AHCOMPARE_DB.vendor = AHCOMPARE_DB.vendor or {}
+  AHCOMPARE_DB.stack = AHCOMPARE_DB.stack or {}
 end
 
 local function RecordItemInfo(itemID)
   local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-  local name, _, _, _, _, _, _, _, _, _, sellPrice = getInfo(itemID)
+  local name, _, _, _, _, _, _, stackCount, _, _, sellPrice = getInfo(itemID)
   if name then
     AHCOMPARE_DB.names[itemID] = name
     if sellPrice then AHCOMPARE_DB.vendor[itemID] = sellPrice end
+    if stackCount and stackCount > 0 then AHCOMPARE_DB.stack[itemID] = stackCount end
     return true
   end
   return false
@@ -169,7 +171,7 @@ local function Capture()
       if name and name ~= "" then
         AHCOMPARE_DB.names[itemID] = name
       end
-      if not AHCOMPARE_DB.vendor[itemID] and not RecordItemInfo(itemID) then
+      if not (AHCOMPARE_DB.vendor[itemID] and AHCOMPARE_DB.stack[itemID]) and not RecordItemInfo(itemID) then
         missingInfo[itemID] = true
       end
     end
@@ -199,7 +201,7 @@ local function CaptureSummary(rawScan)
       if result.minPrice and result.minPrice > 0 and (not entry.m or result.minPrice < entry.m) then
         entry.m = result.minPrice
       end
-      if not AHCOMPARE_DB.vendor[itemID] and not RecordItemInfo(itemID) then
+      if not (AHCOMPARE_DB.vendor[itemID] and AHCOMPARE_DB.stack[itemID]) and not RecordItemInfo(itemID) then
         missingInfo[itemID] = true
       end
     end
@@ -239,7 +241,7 @@ function SaveScan(kind, items, missingInfo, detail)
 
   if ns.OnScanSaved then ns.OnScanSaved() end
 
-  -- Item names/vendor prices that weren't cached yet: retry a few times.
+  -- Item names/vendor prices/stack sizes that weren't cached yet: retry a few times.
   local function Retry(attempt)
     local still = false
     for itemID in pairs(missingInfo) do

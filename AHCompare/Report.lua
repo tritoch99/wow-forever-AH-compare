@@ -53,7 +53,11 @@ local function RowTooltip(owner, r, extra)
   GameTooltip:AddLine("AHCompare: " .. Route(r.dir), 0.2, 1, 0.6)
   GameTooltip:AddDoubleLine("Pay at most", Money(r.maxBuy), 1, 1, 1, 1, 1, 1)
   GameTooltip:AddDoubleLine("Sell at", Money(r.sell), 1, 1, 1, 1, 1, 1)
-  GameTooltip:AddDoubleLine("Net per unit after cut and deposit", Money(r.net), 1, 1, 1, 1, 1, 1)
+  if r.mailUnit > 0 then
+    GameTooltip:AddDoubleLine("Postage per unit", Money(r.mailUnit) .. (r.it.st and (" (stack of " .. r.it.st .. ")") or ""),
+      1, 1, 1, 1, 1, 1)
+  end
+  GameTooltip:AddDoubleLine("Net per unit after costs", Money(r.net), 1, 1, 1, 1, 1, 1)
   if extra then extra(GameTooltip) end
   for _, f in ipairs(r.flags) do
     GameTooltip:AddLine("Warning: " .. f, 1, 0.6, 0.2, true)
@@ -306,15 +310,16 @@ local function RefreshViews()
   local plan = Calc.Plan(Calc.Filter(result.rows, S, hidden, result.summary, true), S)
   planTable:SetData(plan, "Nothing fits this budget and these settings. Try a bigger budget, a lower "
     .. "minimum profit per item, or fewer exclusions.")
-  local spend, dep, profit = 0, 0, 0
+  local spend, dep, mail, profit = 0, 0, 0, 0
   for _, e in ipairs(plan) do
-    spend, dep, profit = spend + e.spend, dep + e.dep, profit + e.profit
+    spend, dep, mail, profit = spend + e.spend, dep + e.dep, mail + e.mail, profit + e.profit
   end
-  local used = spend + dep
+  local used = spend + dep + mail
   planTotals:SetText(string.format(
-    "Spend on items: %s     Deposits (refunded on sale): %s     Left over: %s     "
+    "Spend on items: %s     Deposits (refunded on sale): %s     %sLeft over: %s     "
       .. "Expected profit: %s     Return: %s",
-    Money(spend), Money(dep), Money(math.max(0, S.budget * 10000 - used)), Money(profit),
+    Money(spend), Money(dep), S.includeMail and ("Postage: " .. Money(mail) .. "     ") or "",
+    Money(math.max(0, S.budget * 10000 - used)), Money(profit),
     used > 0 and Pct(profit / used) or "-"))
 end
 
@@ -413,7 +418,7 @@ local function BuildShoppingTab(p)
     { key = "dep", label = "Deposits", w = 85, text = function(e) return Money(e.dep) end },
     { key = "sell", label = "Sell at", w = 90, text = function(e) return Money(e.r.sell) end },
     { key = "profit", label = "Est. profit", w = 95, text = function(e) return GREEN .. Money(e.profit) end },
-    { key = "roi", label = "Return", w = 55, text = function(e) return Pct(e.profit / math.max(1, e.spend + e.dep)) end },
+    { key = "roi", label = "Return", w = 55, text = function(e) return Pct(e.profit / math.max(1, e.spend + e.dep + e.mail)) end },
   }, {
     rows = 15,
     tooltip = function(owner, e)
@@ -430,7 +435,7 @@ local function BuildShoppingTab(p)
   hint:SetJustifyH("LEFT")
   hint:SetText("The list spends your gold on the best return per gold first, and only buys up to the "
     .. "\"pay at most\" price. Deposits are paid when you post and refunded when items sell, so you need "
-    .. "them up front. Prices move: check them at the auction house before buying.")
+    .. "them up front, along with any postage. Prices move: check them at the auction house before buying.")
 end
 
 local function BuildOpportunitiesTab(p)
@@ -492,30 +497,36 @@ local function BuildSettingsTab(p)
     { "Min margin on each unit (0.10)", "minMargin" },
     { "Sell price: cheapest share (0.05)", "sellQuantile" },
     { "Max share of the market (0.25)", "maxShare" },
+    { "Postage per mail slot (copper)", "mailCost" },
   }
   for i, f in ipairs(fields) do
     local col, row = (i - 1) % 3, math.floor((i - 1) / 3)
     Input(p, f[1], f[2], "number", col * 240, -76 - row * 44, 70, OnSettingChanged)
   end
 
+  Check(p, "Include postage (mailing items to a character at the other auction house)", "includeMail",
+    240, -76 - 3 * 44 - 12, OnSettingChanged)
+
   local hint = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  hint:SetPoint("TOPLEFT", 0, -214)
+  hint:SetPoint("TOPLEFT", 0, -258)
   hint:SetWidth(720)
   hint:SetJustifyH("LEFT")
   hint:SetText("Deposits are refunded when an item sells; the unsold share is lost. To calibrate, post "
-    .. "one item and divide the deposit shown by its vendor price. Changes here recalculate the report.")
+    .. "one item and divide the deposit shown by its vendor price. Postage is charged per mail slot, "
+    .. "one stack per slot, so it matters most for cheap items with small stacks. Changes here "
+    .. "recalculate the report.")
 
-  frame.hiddenTitle = Label(p, "Hidden items (0)", 0, -256, "GameFontNormal")
+  frame.hiddenTitle = Label(p, "Hidden items (0)", 0, -306, "GameFontNormal")
   local restore = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
   restore:SetSize(110, 20)
-  restore:SetPoint("TOPLEFT", 180, -252)
+  restore:SetPoint("TOPLEFT", 180, -302)
   restore:SetText("Restore all")
   restore:SetScript("OnClick", function()
     wipe(hidden)
     RefreshViews()
   end)
   hiddenText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  hiddenText:SetPoint("TOPLEFT", 0, -280)
+  hiddenText:SetPoint("TOPLEFT", 0, -330)
   hiddenText:SetWidth(960)
   hiddenText:SetJustifyH("LEFT")
 

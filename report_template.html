@@ -105,7 +105,9 @@
           <label class="field"><span>Sell price quantile</span><input type="number" id="sellQuantile" step="0.01" min="0" max="1"></label>
           <label class="field"><span>Max share of market</span><input type="number" id="maxShare" step="0.05" min="0" max="1"></label>
           <label class="field"><span>Undercut (copper)</span><input type="number" id="undercut" step="1" min="0"></label>
+          <label class="field"><span>Postage per mail slot (copper)</span><input type="number" id="mailCost" step="1" min="0"></label>
         </div>
+        <label class="check"><input type="checkbox" id="includeMail"> Include postage (mailing items to the other side)</label>
         <p class="hint">Deposit is refunded when an item sells; the unsold share is lost. Calibrate the deposit by posting an item and dividing the deposit shown by its vendor price.</p>
         <button id="resetBtn" type="button">Reset all settings</button>
       </details>
@@ -210,7 +212,9 @@
     const floor = (dst.s ? dst.l[0][0] : quantile(dst, S.sellQuantile));
     const sell = Math.max(1, floor - S.undercut);
     const depUnit = (it.v || 0) * depRate;
-    const net = sell * (1 - cut) - depUnit * (1 - S.sellThrough);
+    // Postage is per mail slot, one stack per slot; unknown stack size counts as 1.
+    const mailUnit = S.includeMail ? S.mailCost / (it.st || 1) : 0;
+    const net = sell * (1 - cut) - depUnit * (1 - S.sellThrough) - mailUnit;
     const maxBuy = net / (1 + S.minMargin);
     const cap = Math.max(Math.floor(dst.bq * S.maxShare), 1);
     const slices = [];
@@ -226,14 +230,16 @@
     const flags = [];
     if (srcMin < 0.25 * srcMed) flags.push("cheapest listing is under a quarter of the typical price");
     if (sell > 3 * srcMed) flags.push("sell price is over 3× the typical buy-side price");
-    if (!it.v && depRate > 0) flags.push("vendor price unknown, deposit not counted");
+    let soft = 0;
+    if (!it.v && depRate > 0) { flags.push("vendor price unknown, deposit not counted"); soft++; }
+    if (!it.st && S.includeMail) { flags.push("stack size unknown, postage assumes one item per mail slot"); soft++; }
     const profit = units * net - cost;
     return {
-      it, dir, src, dst, sell, net, maxBuy, slices, units, cost, depUnit,
-      avgBuy: cost / units, profit, roi: profit / cost, capital: cost + units * depUnit,
+      it, dir, src, dst, sell, net, maxBuy, slices, units, cost, depUnit, mailUnit,
+      avgBuy: cost / units, profit, roi: profit / cost, capital: cost + units * (depUnit + mailUnit),
       perUnit: net - cost / units, flags,
       srcVol: summaryMode ? src.q : src.n, dstVol: summaryMode ? dst.q : dst.n,
-      wide: flags.length > 0 && !(flags.length === 1 && !it.v),
+      wide: flags.length > soft,
     };
   }
 
@@ -270,7 +276,7 @@
       const slices = [];
       for (const r of candidates) {
         for (const [p, q] of r.slices) {
-          const capUnit = p + r.depUnit;
+          const capUnit = p + r.depUnit + r.mailUnit;
           slices.push({ r, p, q, per: r.net - p, capUnit, ret: (r.net - p) / capUnit });
         }
       }
@@ -283,8 +289,8 @@
         if (!take) continue;
         left -= take * sl.capUnit;
         let e = by.get(sl.r);
-        if (!e) { e = { r: sl.r, units: 0, spend: 0, dep: 0, profit: 0, maxP: 0 }; by.set(sl.r, e); }
-        e.units += take; e.spend += take * sl.p; e.dep += take * sl.r.depUnit;
+        if (!e) { e = { r: sl.r, units: 0, spend: 0, dep: 0, mail: 0, profit: 0, maxP: 0 }; by.set(sl.r, e); }
+        e.units += take; e.spend += take * sl.p; e.dep += take * sl.r.depUnit; e.mail += take * sl.r.mailUnit;
         e.profit += take * sl.per; e.maxP = Math.max(e.maxP, sl.p);
       }
       result = [...by.values()].sort((a, b) => b.profit - a.profit);
@@ -313,22 +319,23 @@
       document.getElementById("planTotals").innerHTML = "";
       return;
     }
-    let spend = 0, dep = 0, profit = 0;
+    let spend = 0, dep = 0, mail = 0, profit = 0;
     tb.innerHTML = p.map(e => {
-      spend += e.spend; dep += e.dep; profit += e.profit;
+      spend += e.spend; dep += e.dep; mail += e.mail; profit += e.profit;
       const r = e.r;
       return `<tr><td>${esc(r.it.name)} ${flagCell(r)}</td><td class="l dir">${routeLabel(r.dir)}</td>
         <td>${e.units}</td><td>${money(e.maxP)}</td><td>${money(e.spend / e.units)}</td>
         <td>${money(e.spend)}</td><td>${money(e.dep)}</td><td>${money(r.sell)}</td>
-        <td class="pos">${money(e.profit)}</td><td>${pct(e.profit / (e.spend + e.dep))}</td></tr>`;
+        <td class="pos">${money(e.profit)}</td><td>${pct(e.profit / (e.spend + e.dep + e.mail))}</td></tr>`;
     }).join("");
     const budget = S.budget * 10000;
     document.getElementById("planTotals").innerHTML = `
       <div><span>Spend on items</span><b>${money(spend)}</b></div>
       <div><span>Deposits (refunded on sale)</span><b>${money(dep)}</b></div>
-      <div><span>Gold left over</span><b>${money(budget - spend - dep)}</b></div>
+      ${S.includeMail ? `<div><span>Postage</span><b>${money(mail)}</b></div>` : ""}
+      <div><span>Gold left over</span><b>${money(budget - spend - dep - mail)}</b></div>
       <div><span>Expected profit</span><b class="pos">${money(profit)}</b></div>
-      <div><span>Return on gold used</span><b>${spend + dep ? pct(profit / (spend + dep)) : "–"}</b></div>`;
+      <div><span>Return on gold used</span><b>${spend + dep + mail ? pct(profit / (spend + dep + mail)) : "–"}</b></div>`;
   }
 
   const COLUMNS = [
@@ -391,8 +398,8 @@
 
   // ---------- inputs ----------
   const NUM = ["budget", "maxItems", "minItemProfit", "minVol", "cutFaction", "cutNeutral", "depFaction",
-               "depNeutral", "sellThrough", "minMargin", "sellQuantile", "maxShare", "undercut"];
-  const BOOL = ["planSkipFlagged", "dirToN", "dirToF", "hideFlagged"];
+               "depNeutral", "sellThrough", "minMargin", "sellQuantile", "maxShare", "undercut", "mailCost"];
+  const BOOL = ["planSkipFlagged", "dirToN", "dirToF", "hideFlagged", "includeMail"];
   const TEXT = ["search", "excludeText"];
 
   function fillInputs() {
