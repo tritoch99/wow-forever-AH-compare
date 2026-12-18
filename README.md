@@ -34,6 +34,8 @@ and restart the game.
 3. Choose **Generate report** in the menu. It warns you if the data is old
    or the two scans are far apart.
 
+![Minimap menu showing the detected auction house, scan button and data age](docs/screenshots/minimap-menu.png)
+
 The report window has three tabs:
 
 - **Shopping list:** enter the gold you have. The list spends it on the best
@@ -44,6 +46,18 @@ The report window has three tabs:
   mouse wheel, and hover a row for details. The x button hides an item.
 - **Settings:** names to exclude (comma separated, `Waylaid Crate, Writ` by
   default), fees and assumptions, and hidden items.
+
+**Shopping list**
+
+![Shopping list tab: budget inputs, totals, and the items to buy](docs/screenshots/shopping-list.png)
+
+**All opportunities**
+
+![All opportunities tab: sortable table of every profitable item](docs/screenshots/all-opportunities.png)
+
+**Settings**
+
+![Settings tab: exclusions, fees and assumptions, hidden items](docs/screenshots/settings.png)
 
 Items marked with a warning icon have suspicious price spreads, such as a
 cheapest listing far below the typical price. Hover for the reason. They're
