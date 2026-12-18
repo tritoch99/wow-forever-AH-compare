@@ -9,61 +9,65 @@ neutral auction houses get mixed together. This project records them separately.
 
 ## Parts
 
-- **`AHCompare/`**: an in-game addon. It saves full auction house scans separately
-  for each auction house, with the listing count, quantity and price ladder
-  for every item. It also captures Auctionator's summary scans, which only
-  include the lowest price and total quantity.
-- **`ahcompare.py`**: a Python 3 script with no dependencies. It reads the
-  addon's saved data, prints profitable items in both directions, and writes
-  an interactive report (`ahcompare_report.html`) that opens in your browser.
-- **`report_template.html`**: the page the report is built from. Keep it next
-  to the script.
+- **`AHCompare/`**: the in-game addon. It saves full auction house scans
+  separately for each auction house, and shows the comparison in game: a
+  minimap button with a scan/report menu, and a report window with a
+  shopping list for your budget. It also captures Auctionator's summary
+  scans, which only include the lowest price and total quantity.
+- **`ahcompare.py`** and **`report_template.html`** (optional): the same
+  comparison outside the game. The Python script has no dependencies, prints
+  the results, writes a CSV, and opens an interactive web report.
 
 ## Install
 
 Copy the `AHCompare` folder into `World of Warcraft/_forever_/Interface/AddOns/`
 and restart the game.
 
-## Use
+## Use in game
 
-1. At your faction auction house, type `/ahc scan`. The server allows one full
-   scan every 15 minutes. The addon reports progress, warns you if you're
-   still on cooldown, and tells you when the request seems to have been ignored.
-2. At a goblin auction house, do the same. If it's detected wrong, type
-   `/ahc set neutral` (or `horde` / `alliance`) before scanning.
-3. Type `/reload` or log out so the game writes the scans to disk.
-4. Run the script:
+1. At your faction auction house, click the coin button on the minimap and
+   choose **Scan**. The menu shows which auction house was detected, counts
+   down the server's 15-minute cooldown, and tells you when data is slow or
+   the request seems to have been ignored. If the auction house is detected
+   wrong, type `/ahc set neutral` (or `horde` / `alliance`) first.
+2. Do the same at a goblin auction house (Booty Bay, Ratchet).
+3. Choose **Generate report** in the menu. It warns you if the data is old
+   or the two scans are far apart.
 
-   ```bash
-   python3 ahcompare.py --wow-dir "/path/to/World of Warcraft/_forever_"
-   ```
+The report window has three tabs:
 
-Other commands: `/ahc status`, `/ahc clear`, `/ahc scan force`.
+- **Shopping list:** enter the gold you have. The list spends it on the best
+  return per gold first, counting deposits (paid when you post, refunded on
+  sale) as gold you need up front. It keeps the list to a few items, each
+  worth at least a minimum profit.
+- **All opportunities:** click a column header to sort, scroll with the
+  mouse wheel, and hover a row for details. The x button hides an item.
+- **Settings:** names to exclude (comma separated, `Waylaid Crate, Writ` by
+  default), fees and assumptions, and hidden items.
 
-Pass `--no-open` to write the report without opening a browser.
+Items marked with a warning icon have suspicious price spreads, such as a
+cheapest listing far below the typical price. Hover for the reason. They're
+left out of the shopping list by default. Calculations run over several
+frames with a progress bar, so the game doesn't stutter.
 
-## Interactive report
+Commands: `/ahc report`, `/ahc scan [force]`, `/ahc set neutral|horde|alliance`,
+`/ahc status`, `/ahc minimap` (hide/show the button), `/ahc clear`.
 
-- **Shopping list:** enter the gold you have. The planner spends it on the
-  best return per gold first, counting deposits (paid when you post,
-  refunded on sale) as gold you need up front. It keeps the list to a few
-  items, each worth at least a minimum profit.
-- **All opportunities:** click any column to sort. ✕ hides an item and ↺
-  brings it back.
-- **Exclude names containing:** one pattern per line. Defaults to
-  `Waylaid Crate` and `Writ`.
-- **⚠ marks** items with suspicious price spreads, such as a cheapest listing
-  far below the typical price. Hover over the mark for the reason. ⚠ items
-  are left out of the shopping list by default.
-- **Fees and assumptions:** cuts, deposits, sell-through and margins can be
-  changed live.
+## Use outside the game (optional)
 
-Settings are saved in your browser between runs.
+Type `/reload` or log out so the game writes the scans to disk, then run:
 
-## What the report shows
+```bash
+python3 ahcompare.py --wow-dir "/path/to/World of Warcraft/_forever_"
+```
 
-For each direction, the script lists items with enough listings on both
-sides (`--min-listings`, default 100). For each item it shows:
+Pass `--no-open` to write the web report without opening a browser.
+Settings in the web report are saved in your browser between runs.
+
+## How the numbers work
+
+The addon and the script use the same math. For each direction they list
+items with enough listings on both sides (default 100). For each item they show:
 
 - the average buy price and the most worth paying per unit
 - the expected sell price, just under the cheapest 5% of what's listed on the other side
@@ -71,7 +75,7 @@ sides (`--min-listings`, default 100). For each item it shows:
 
 It also writes every item seen on both auction houses to `ahcompare_report.csv`.
 
-Settings you can change (see `--help`):
+Settings you can change (in the addon's Settings tab, or see `--help` for the script):
 
 | Option | Default | Meaning |
 |---|---|---|

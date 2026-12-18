@@ -1,12 +1,13 @@
 -- AHCompare: captures full auction house replicate scans and stores them
--- separately per auction house (faction vs neutral/goblin), so the two can be
--- compared outside the game.
+-- separately per auction house (faction vs neutral/goblin). Calc.lua and the
+-- UI files compare them in game; ahcompare.py can do the same outside it.
 --
 -- It listens passively for REPLICATE_ITEM_LIST_UPDATE, so an Auctionator full
 -- scan is captured too. /ahc scan requests one itself.
 
-local ADDON = ...
-local MAX_SCANS_PER_AH = 8
+local ADDON, ns = ...
+local MAX_SCANS_PER_AH = 3
+ns.onLoad = {}  -- functions other files want run once saved data is loaded
 
 -- Subzones/zones whose auctioneers are the neutral goblin auction house.
 local NEUTRAL_PLACES = {
@@ -29,6 +30,7 @@ local waitTicker, waitStarted
 local function Print(msg)
   DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99AHCompare|r: " .. msg)
 end
+ns.Print = Print
 
 -- When the next full scan should be allowed, based on the last scan whose
 -- data actually arrived (stored account-wide, so it survives /reload).
@@ -104,6 +106,7 @@ local function RecordItemInfo(itemID)
   end
   return false
 end
+ns.RecordItemInfo = RecordItemInfo
 
 -- Keep only the newest MAX_SCANS_PER_AH scans for each auction house.
 local function PruneScans()
@@ -231,8 +234,10 @@ function SaveScan(kind, items, missingInfo, detail)
   })
   PruneScans()
 
-  Print(string.format("saved %s %s scan: %d items, %s. /reload or log out to write it to disk.",
+  Print(string.format("saved %s %s scan: %d items, %s. Open the report from the minimap button or /ahc report.",
     currentAH, kind, distinct, detail))
+
+  if ns.OnScanSaved then ns.OnScanSaved() end
 
   -- Item names/vendor prices that weren't cached yet: retry a few times.
   local function Retry(attempt)
@@ -279,6 +284,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" and arg1 == ADDON then
     EnsureDB()
     HookAuctionator()
+    for _, fn in ipairs(ns.onLoad) do fn() end
   elseif event == "PLAYER_LOGIN" then
     HookAuctionator()
     if not hooked then
@@ -312,29 +318,74 @@ frame:SetScript("OnEvent", function(_, event, arg1)
   end
 end)
 
+-- ---------------------------------------------------------------------------
+-- State for the UI
+-- ---------------------------------------------------------------------------
+
+function ns.GetCurrentAH()
+  if not currentAH then return nil end
+  local zone = GetSubZoneText()
+  if not zone or zone == "" then zone = GetZoneText() end
+  return currentAH, zone
+end
+
+-- Seconds spent waiting for requested scan data, or nil if not waiting.
+function ns.WaitingFor()
+  if waitTicker and waitStarted then return GetTime() - waitStarted end
+  return nil
+end
+
+-- Seconds until the server should accept another full scan (0 if ready).
+function ns.CooldownRemaining()
+  local last = AHCOMPARE_DB and AHCOMPARE_DB.lastFullScanData
+  if not last then return 0 end
+  return math.max(0, SCAN_COOLDOWN - (time() - last))
+end
+
+-- Returns true if a scan was requested, or false and a reason.
+function ns.RequestScan(force)
+  if not currentAH then
+    return false, "open the auction house first."
+  end
+  if waitTicker then
+    return false, string.format("a full scan is already waiting for data (%ds so far).",
+      math.floor(GetTime() - waitStarted + 0.5))
+  end
+  local last = AHCOMPARE_DB.lastFullScanData
+  if last and time() - last < SCAN_COOLDOWN and not force then
+    return false, "the last full scan was " .. math.floor((time() - last) / 60) .. " min ago and the server allows one "
+      .. "per 15 minutes. Next full scan: " .. NextScanText() .. ". Use /ahc scan force to try anyway."
+  end
+  Print("requesting full scan of the " .. currentAH .. " auction house; I'll report progress every "
+    .. NOTICE_EVERY .. "s until the data arrives...")
+  C_AuctionHouse.ReplicateItems()
+  return true
+end
+
+-- Latest scan per side: faction (newest Horde/Alliance scan) and neutral.
+function ns.LatestScans()
+  local faction, neutral
+  for _, scan in ipairs(AHCOMPARE_DB and AHCOMPARE_DB.scans or {}) do
+    if scan.ah == "Neutral" then
+      if not neutral or (scan.time or 0) > (neutral.time or 0) then neutral = scan end
+    elseif not faction or (scan.time or 0) > (faction.time or 0) then
+      faction = scan
+    end
+  end
+  return faction, neutral
+end
+
 SLASH_AHCOMPARE1 = "/ahc"
 SlashCmdList.AHCOMPARE = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   cmd = (cmd or ""):lower()
   if cmd == "scan" then
-    if not currentAH then
-      Print("open the auction house first.")
-      return
-    end
-    if waitTicker then
-      Print(string.format("a full scan is already waiting for data (%ds so far).",
-        math.floor(GetTime() - waitStarted + 0.5)))
-      return
-    end
-    local last = AHCOMPARE_DB.lastFullScanData
-    if last and time() - last < SCAN_COOLDOWN and (arg or ""):lower() ~= "force" then
-      Print("the last full scan was " .. math.floor((time() - last) / 60) .. " min ago and the server allows one "
-        .. "per 15 minutes. Next full scan: " .. NextScanText() .. ". Use /ahc scan force to try anyway.")
-      return
-    end
-    Print("requesting full scan of the " .. currentAH .. " auction house; I'll report progress every "
-      .. NOTICE_EVERY .. "s until the data arrives...")
-    C_AuctionHouse.ReplicateItems()
+    local ok, reason = ns.RequestScan((arg or ""):lower() == "force")
+    if not ok then Print(reason) end
+  elseif cmd == "report" or cmd == "show" then
+    ns.OpenReport()
+  elseif cmd == "minimap" then
+    ns.ToggleMinimapButton()
   elseif cmd == "set" then
     local v = (arg or ""):lower()
     local map = { neutral = "Neutral", horde = "Horde", alliance = "Alliance" }
@@ -358,8 +409,10 @@ SlashCmdList.AHCOMPARE = function(msg)
     Print("next full scan: " .. NextScanText())
   elseif cmd == "clear" then
     AHCOMPARE_DB.scans = {}
+    if ns.Calc then ns.Calc.ClearCache() end
     Print("all stored scans cleared.")
   else
-    Print("commands: /ahc scan [force], /ahc set neutral|horde|alliance, /ahc status, /ahc clear")
+    Print("commands: /ahc report, /ahc scan [force], /ahc set neutral|horde|alliance, /ahc status, "
+      .. "/ahc minimap, /ahc clear")
   end
 end
