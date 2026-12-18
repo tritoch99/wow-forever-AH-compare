@@ -545,7 +545,7 @@ end
 
 local function BuildFrame()
   frame = CreateFrame("Frame", "AHCompareReport", UIParent)
-  frame:SetSize(1010, 600)
+  frame:SetSize(1070, 600)
   frame:SetPoint("CENTER")
   frame:SetFrameStrata("HIGH")
   frame:SetClampedToScreen(true)
@@ -571,7 +571,7 @@ local function BuildFrame()
 
   frame.info = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   frame.info:SetPoint("TOPLEFT", 12, -32)
-  frame.info:SetWidth(980)
+  frame.info:SetWidth(1040)
   frame.info:SetJustifyH("LEFT")
 
   frame.tabs, frame.pages = {}, {}
